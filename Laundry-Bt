@@ -1,0 +1,101 @@
+#include "BluetoothSerial.h"
+#include "esp_bt_device.h"
+
+BluetoothSerial SerialBT;
+
+const int ledPin = 2; // Gunakan GPIO sesuai kebutuhan (default: onboard LED)
+String incomingData = "";
+
+unsigned long ledOnUntil = 0;
+bool ledActive = false;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(ledPin, OUTPUT);
+  digitalWrite(ledPin, LOW);
+
+  SerialBT.begin("ESP32_BT_Receiver");
+
+  // Tampilkan MAC Address
+  const uint8_t* mac = esp_bt_dev_get_address();
+  char macStr[18];
+  sprintf(macStr, "%02X:%02X:%02X:%02X:%02X:%02X",
+          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  Serial.println("Bluetooth siap...");
+  Serial.print("ESP32 MAC Address: ");
+  Serial.println(macStr);
+}
+
+void loop() {
+  static bool lastStatus = false;
+  bool isConnected = SerialBT.hasClient();
+  if (isConnected != lastStatus) {
+    Serial.println(isConnected ? "📲 Client terhubung!" : "❌ Client terputus!");
+    lastStatus = isConnected;
+  }
+
+  // Baca data masuk
+  while (SerialBT.available()) {
+    char c = SerialBT.read();
+    Serial.print(c); // Untuk debug per karakter
+
+    if (c == '\n' || c == '\r') {
+      if (incomingData.length() > 0) {
+        Serial.println();
+        processData(incomingData);
+        incomingData = "";
+      }
+    } else {
+      incomingData += c;
+    }
+  }
+
+  // Cek waktu LED
+  if (ledActive && millis() > ledOnUntil) {
+    digitalWrite(ledPin, LOW);
+    ledActive = false;
+    Serial.println("🔌 LED dimatikan");
+  }
+}
+
+void processData(String data) {
+  Serial.println("📥 Data diterima: " + data);
+
+  int m = 0, t = 0;
+  bool s = false;
+
+  // Parsing data
+  int mIndex = data.indexOf("m:");
+  int tIndex = data.indexOf("t:");
+  int sIndex = data.indexOf("s:");
+
+  if (mIndex != -1) {
+    int comma = data.indexOf(",", mIndex);
+    m = data.substring(mIndex + 2, comma != -1 ? comma : data.length()).toInt();
+  }
+
+  if (tIndex != -1) {
+    int comma = data.indexOf(",", tIndex);
+    t = data.substring(tIndex + 2, comma != -1 ? comma : data.length()).toInt();
+  }
+
+  if (sIndex != -1) {
+    String sValue = data.substring(sIndex + 2);
+    sValue.trim();
+    s = (sValue == "true");
+  }
+
+  Serial.printf("✅ Parsed => m: %d, t: %d, s: %s\n", m, t, s ? "true" : "false");
+
+  if (s) {
+    digitalWrite(ledPin, HIGH);
+    ledOnUntil = millis() + (unsigned long)t * 60UL * 1000UL;
+    ledActive = true;
+    Serial.printf("💡 LED dinyalakan selama %d menit\n", t);
+  }
+
+  // Kirim feedback ke Android
+  String feedback = "m:" + String(m) + ",stat:" + String(s ? "true" : "false");
+  SerialBT.println(feedback);
+  Serial.println("📤 Callback terkirim ke Android: " + feedback);
+}
